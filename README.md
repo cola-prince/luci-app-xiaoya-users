@@ -18,15 +18,27 @@
 - 正在运行的 Docker 容器 `xiaoya`，容器内具备 jq、sqlite3、curl；
 - 容器内 SQLite 数据库 `/opt/alist/data/data.db`，以及绑定到容器环回地址的原生管理 API `127.0.0.1:5244`。
 
-下载 [v0.1.0 源码包](https://github.com/cola-prince/luci-app-xiaoya-users/archive/refs/tags/v0.1.0.tar.gz)，解压到路由器临时目录，**先检查脚本**，以 root 在 OpenWrt 上运行：
+### IPK 安装（推荐，适用于 opkg 系统）
+
+从 [GitHub Releases](https://github.com/cola-prince/luci-app-xiaoya-users/releases/latest) 下载 `luci-app-xiaoya-users_0.1.1-r1_all.ipk`。可在 LuCI「系统 → 软件包」上传安装，也可将文件复制到路由器：
 
 ```sh
-tar -xzf luci-app-xiaoya-users-0.1.0.tar.gz
-cd luci-app-xiaoya-users-0.1.0
+opkg install /tmp/luci-app-xiaoya-users_0.1.1-r1_all.ipk
+```
+
+升级时安装更新版本的 IPK 即可，卸载使用 `opkg remove luci-app-xiaoya-users`。已有源码安装可直接迁移到 IPK（前提是这些插件文件未被其他软件包占用）。不会删除现有账号或备份，不需要重启小雅。架构标记为 all，不含本地二进制；实际在 KWrt 25.12.7 x86/64 从源码安装迁移到 IPK 成功，原生账号表指纹一致且小雅未重启。目前仅测试了该 opkg 环境，使用 apk 的发行版不能直接安装 IPK。
+
+### 源码安装（备选）
+
+下载 [v0.1.1 源码包](https://github.com/cola-prince/luci-app-xiaoya-users/archive/refs/tags/v0.1.1.tar.gz)，解压到路由器临时目录，**先检查脚本**，以 root 在 OpenWrt 上运行：
+
+```sh
+tar -xzf luci-app-xiaoya-users-0.1.1.tar.gz
+cd luci-app-xiaoya-users-0.1.1
 sh install.sh
 ```
 
-重新打开 LuCI → 服务 → 小雅账号管理。使用可信局域网/HTTPS 管理密码。已存在相同名称插件时，源码安装会更新插件文件，不会修改账号数据库。未提供经 SDK 编译验证的 IPK/APK；Makefile 可作为 LuCI feed 中 applications/luci-app-xiaoya-users 的构建入口。
+重新打开 LuCI → 服务 → 小雅账号管理。使用可信局域网/HTTPS 管理密码。已存在相同名称插件时，源码安装会更新插件文件，不会修改账号数据库。IPK 由标准 opkg 归档格式打包，不需要交叉编译。可在仓库根目录运行 `python tools/build_ipk.py` 复现安装包；Makefile 另可作为 LuCI feed 中 applications/luci-app-xiaoya-users 的构建入口。尚未验证 SDK 构建及 APK。
 
 卸载源码安装：
 
@@ -34,7 +46,7 @@ sh install.sh
 sh uninstall.sh
 ```
 
-卸载不会删除账号或已有备份；不会重启小雅。若通过包管理器安装，请通过对应包管理器卸载。
+卸载不会删除账号或已有备份；不会重启小雅。若通过 opkg 安装，源码脚本会拒绝覆盖/卸载已被 opkg 管理的插件，请通过对应包管理器操作。
 
 ## 账号数据与备份
 

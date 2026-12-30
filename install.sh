@@ -2,6 +2,10 @@
 # Install the source package on OpenWrt. Never downloads code or recreates Xiaoya.
 set -eu
 [ "$(id -u)" = 0 ] || { echo 'Run as root on OpenWrt.' >&2; exit 1; }
+if command -v opkg >/dev/null && opkg status luci-app-xiaoya-users 2>/dev/null | grep -q '^Status: .* installed$'; then
+ echo 'Plugin is managed by opkg; use opkg install/remove instead.' >&2
+ exit 1
+fi
 [ -d /www/luci-static/resources ] && [ -x /etc/init.d/rpcd ] || { echo 'LuCI/rpcd is required.' >&2; exit 1; }
 cd "$(dirname "$0")"
 for cmd in docker flock jsonfilter; do

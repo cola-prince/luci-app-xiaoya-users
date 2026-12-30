@@ -2,6 +2,10 @@
 # Removes only plugin files; never removes users or backups.
 set -eu
 [ "$(id -u)" = 0 ] || { echo 'Run as root on OpenWrt.' >&2; exit 1; }
+if command -v opkg >/dev/null && opkg status luci-app-xiaoya-users 2>/dev/null | grep -q '^Status: .* installed$'; then
+ echo 'Plugin is managed by opkg; use opkg install/remove instead.' >&2
+ exit 1
+fi
 rm -f /usr/libexec/xiaoya-users-backend \
  /usr/libexec/rpcd/luci.xiaoya.users \
  /www/luci-static/resources/view/xiaoya/users.js \
