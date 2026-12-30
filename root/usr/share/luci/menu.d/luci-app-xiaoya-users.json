@@ -1,0 +1,15 @@
+{
+  "admin/services/xiaoya-users": {
+    "title": "小雅账号管理",
+    "order": 70,
+    "action": {
+      "type": "view",
+      "path": "xiaoya/users"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-xiaoya-users"
+      ]
+    }
+  }
+}

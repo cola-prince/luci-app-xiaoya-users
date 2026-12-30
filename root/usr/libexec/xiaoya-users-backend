@@ -1,0 +1,76 @@
+#!/bin/sh
+# Executed by docker exec inside the known Xiaoya container. stdin is JSON.
+set -eu
+umask 077
+fail() { printf '{"ok":false,"error":"%s"}\n' "$1"; exit 0; }
+method="${1:-}"
+db=/opt/alist/data/data.db
+base=http://127.0.0.1:5244
+command -v jq >/dev/null && command -v sqlite3 >/dev/null && command -v curl >/dev/null || fail dependency_missing
+[ -r "$db" ] || fail database_unavailable
+req=$(cat)
+# Never include request body, tokens, or upstream messages in the RPC response.
+printf '%s' "$req" | jq -e 'type=="object"' >/dev/null 2>&1 || fail invalid_request
+header=$(mktemp /tmp/xiaoya-users-header.XXXXXX) || fail temp_failed
+trap 'rm -f "$header"' EXIT HUP INT TERM
+token=$(sqlite3 -batch -bail -init /dev/null -readonly "$db" "SELECT value FROM x_setting_items WHERE key='token';" 2>/dev/null) || fail database_unavailable
+[ -n "$token" ] || fail admin_token_missing
+case "$token" in *[!A-Za-z0-9_.:-]*) fail admin_token_invalid;; esac
+printf 'Authorization: %s\nContent-Type: application/json\n' "$token" > "$header"
+unset token
+
+get() { curl -q -fsS --noproxy '*' --connect-timeout 2 --max-time 5 --header "@$header" "$base/$1" 2>/dev/null; }
+post() { printf '%s' "$2" | curl -q -fsS --noproxy '*' --connect-timeout 2 --max-time 5 --header "@$header" --data-binary @- "$base/$1" 2>/dev/null; }
+ok() { printf '%s' "$1" | jq -e '.code==200' >/dev/null 2>&1; }
+valid_id='(.id|type=="number" and .>=1 and .<=2147483647 and .==floor)'
+valid_pw='(.password|type=="string" and length>=12 and length<=128 and (test("[[:cntrl:]]")|not))'
+# The API does not return OTP/GitHub identity fields. Fail closed for externally
+# linked or MFA-enabled users instead of risking loss of authentication settings.
+linked=$(sqlite3 -batch -bail -init /dev/null -readonly "$db" "SELECT COALESCE(group_concat(id, ','),'') FROM x_users WHERE COALESCE(otp_secret,'')<>'' OR COALESCE(github_id,0)<>0 OR COALESCE(sso_id,'')<>'';" 2>/dev/null) || fail incompatible_api
+case "$linked" in *[!0-9,]*) fail incompatible_api;; esac
+linked="[$linked]"
+printf '%s' "$linked" | jq -e 'type=="array" and all(.[];type=="number")' >/dev/null 2>&1 || fail incompatible_api
+case "$method" in
+ list)
+  out=$(get 'api/admin/user/list?page=1&per_page=100') || fail api_unavailable
+  ok "$out" || fail incompatible_api
+  printf '%s' "$out" | jq -ce --argjson linked "$linked" '
+    if (.data.total|type)!="number" or (.data.content|type)!="array" or .data.total>100 or (.data.content|length)!=.data.total then
+      {ok:false,error:"unexpected_list_or_too_many_users"}
+    else {ok:true,users:[.data.content[] | . as $u | {id,username,role,disabled:(.disabled==true or .disabled==1),base_path,permission,protected:(.role!=0 or ((.username//"")|ascii_downcase|IN("admin","guest","dav")) or (($linked|index($u.id))!=null))}]} end' 2>/dev/null || fail incompatible_api
+  ;;
+ create)
+  printf '%s' "$req" | jq -e "(.username|type==\"string\" and test(\"^[A-Za-z0-9_.-]{1,32}$\") and (ascii_downcase|IN(\"admin\",\"guest\",\"dav\")|not)) and $valid_pw" >/dev/null 2>&1 || fail invalid_username_or_password
+  count=$(sqlite3 -batch -bail -init /dev/null -readonly "$db" "SELECT count(*) FROM x_users;" 2>/dev/null) || fail incompatible_api
+  case "$count" in ''|*[!0-9]*) fail incompatible_api;; esac
+  [ "$count" -lt 100 ] || fail too_many_users
+  # Only create a normal, read-only shared-library user. No elevated permission bits.
+  body=$(printf '%s' "$req" | jq -c '{username,password,base_path:"/",role:0,permission:256,disabled:false,sso_id:""}')
+  out=$(post api/admin/user/create "$body") || fail api_unavailable
+  unset body req
+  ok "$out" || fail create_rejected
+  printf '{"ok":true}\n'
+  ;;
+ set_disabled|reset_password)
+  printf '%s' "$req" | jq -e "$valid_id" >/dev/null 2>&1 || fail invalid_id
+  if [ "$method" = set_disabled ]; then
+   printf '%s' "$req" | jq -e '.disabled|type=="boolean"' >/dev/null 2>&1 || fail invalid_request
+  else
+   printf '%s' "$req" | jq -e "$valid_pw" >/dev/null 2>&1 || fail invalid_password
+  fi
+  id=$(printf '%s' "$req" | jq -r '.id')
+  printf '%s' "$linked" | jq -e --argjson id "$id" 'index($id)==null' >/dev/null 2>&1 || fail protected_or_incompatible_user
+  out=$(get "api/admin/user/get?id=$id") || fail api_unavailable
+  ok "$out" || fail user_not_found
+  # Refuse admin, guest, and dav; preserve role, permissions, path and SSO id.
+  printf '%s' "$out" | jq -e --argjson id "$id" '.data|(.id==$id and .role==0 and (.username|type=="string") and ((.username|ascii_downcase|IN("admin","guest","dav"))|not) and (.base_path|type=="string") and (.permission|type=="number"))' >/dev/null 2>&1 || fail protected_or_incompatible_user
+  body=$(printf '%s\n%s\n' "$out" "$req" | jq -cs --arg m "$method" '
+   .[0].data as $u | .[1] as $r |
+   {id:$u.id,username:$u.username,password:(if $m=="reset_password" then $r.password else "" end),base_path:$u.base_path,role:$u.role,permission:$u.permission,disabled:(if $m=="set_disabled" then $r.disabled else ($u.disabled==true or $u.disabled==1) end),sso_id:($u.sso_id//"")}')
+  out=$(post api/admin/user/update "$body") || fail api_unavailable
+  unset body req
+  ok "$out" || fail update_rejected
+  printf '{"ok":true}\n'
+  ;;
+ *) fail unknown_method;;
+esac

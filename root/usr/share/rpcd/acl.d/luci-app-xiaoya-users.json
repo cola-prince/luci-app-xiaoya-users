@@ -1,0 +1,21 @@
+{
+  "luci-app-xiaoya-users": {
+    "description": "Access Xiaoya native user management",
+    "read": {
+      "ubus": {
+        "luci.xiaoya.users": [
+          "list"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "luci.xiaoya.users": [
+          "create",
+          "set_disabled",
+          "reset_password"
+        ]
+      }
+    }
+  }
+}

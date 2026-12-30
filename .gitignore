@@ -1,0 +1,8 @@
+*.db
+*.db-*
+*.sql
+*.log
+.env
+backups/
+*.ipk
+*.apk

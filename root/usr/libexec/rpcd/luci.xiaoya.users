@@ -1,0 +1,40 @@
+#!/bin/sh
+# OpenWrt rpcd executable plugin. Access is controlled by LuCI's ACL.
+set -eu
+umask 077
+fail(){ printf '{"ok":false,"error":"%s"}\n' "$1"; exit 0; }
+case "${1:-}" in
+ list) printf '%s\n' '{"list":{},"create":{"username":"","password":""},"set_disabled":{"id":0,"disabled":false},"reset_password":{"id":0,"password":""}}'; exit 0;;
+ call) ;;
+ *) fail unknown_method;;
+esac
+method="${2:-}"
+case "$method" in list|create|set_disabled|reset_password) ;; *) fail unknown_method;; esac
+input=$(cat)
+# Serializes modifications and snapshots without changing the application itself.
+exec 9>/var/lock/xiaoya-users.lock
+flock -n 9 || fail busy
+helper=/usr/libexec/xiaoya-users-backend
+[ -r "$helper" ] || fail dependency_missing
+[ "$(docker inspect xiaoya --format '{{.State.Running}}' 2>/dev/null)" = true ] || fail container_down
+backup() {
+ dir=/root/xiaoya-user-manager/backups
+ mkdir -p "$dir" && chmod 700 /root/xiaoya-user-manager "$dir" || return 1
+ tmp=$(mktemp "$dir/users-$(date +%Y%m%d-%H%M%S)-$1.XXXXXX") || return 1
+ # Column-named inserts, ordinary accounts only; no admin/guest/dav or cloud tokens.
+ if ! { printf '%s\n' '-- Xiaoya ordinary accounts; review schema and duplicates before restore.'
+  docker exec xiaoya sqlite3 -batch -bail -init /dev/null -readonly -cmd '.headers on' -cmd '.mode insert x_users' /opt/alist/data/data.db "SELECT * FROM x_users WHERE role=0 AND lower(username) NOT IN ('admin','guest','dav');" 2>/dev/null
+ } >"$tmp"; then
+  rm -f "$tmp"; return 1
+ fi
+ chmod 600 "$tmp" && mv "$tmp" "$tmp.sql"
+}
+if [ "$method" != list ]; then backup before || fail backup_failed; fi
+result=$(printf '%s' "$input" | docker exec -i xiaoya /bin/sh -c "$(cat "$helper")" xiaoya-users "$method" 2>/dev/null) || fail api_unavailable
+unset input
+ok=$(jsonfilter -s "$result" -e '@.ok' 2>/dev/null) || fail incompatible_api
+case "$ok" in true|false) ;; *) fail incompatible_api;; esac
+if [ "$ok" = true ] && [ "$method" != list ]; then
+ if ! backup after; then printf '{"ok":true,"warning":"post_backup_failed"}\n'; exit 0; fi
+fi
+printf '%s\n' "$result"

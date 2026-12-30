@@ -1,0 +1,7 @@
+/root/xiaoya-user-manager/
+/usr/libexec/xiaoya-users-backend
+/usr/libexec/rpcd/luci.xiaoya.users
+/www/luci-static/resources/view/xiaoya/users.js
+/usr/share/luci/menu.d/luci-app-xiaoya-users.json
+/usr/share/rpcd/acl.d/luci-app-xiaoya-users.json
+/lib/upgrade/keep.d/luci-app-xiaoya-users
